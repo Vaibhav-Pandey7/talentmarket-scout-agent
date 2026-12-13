@@ -71,7 +71,24 @@ export async function searchJobsRaw({ role, location, country = "in", maxDaysOld
   fs.writeFileSync(cachePath, JSON.stringify(out));
   return out;
 }
+const MAX_PAGES = 4; // 4 pages x 50 = up to 200 postings per search
 
+export async function searchJobsPaged(args, maxPages = MAX_PAGES) {
+  const all = [];
+  let total = 0;
+  for (let page = 1; page <= maxPages; page++) {
+    try {
+      const r = await searchJobsRaw({ ...args, page });
+      total = r.total;
+      all.push(...r.postings);
+      if (r.postings.length === 0 || all.length >= total) break;
+    } catch (err) {
+      if (page === 1) throw err; // first page failing is a real failure
+      break; // later pages failing: keep what we have
+    }
+  }
+  return { total, postings: all };
+}
 // The LangChain tool the model sees and can call
 export const searchJobsTool = tool(
   async (args) => {
