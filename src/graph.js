@@ -71,7 +71,7 @@ Rules:
 };
 
 const clarify = async (s) => {
-  const answers = interrupt({ questions: s.questions }); // graph pauses here
+  const answers = interrupt({ kind: "clarify", questions: s.questions }); // graph pauses here
   const qa = s.questions.map((q, i) => `Q: ${q}\nA: ${answers[i] ?? ""}`).join("\n");
   return {
     answers,
@@ -125,6 +125,55 @@ Rules:
       ...(valid ? [] : [`Unrecognised country "${raw.country}", defaulted to "in"`]),
     ],
   };
+};
+
+const editSchema = z.object({
+  titles: z.array(z.string()).min(1).max(5).describe("Job title variants to search"),
+  location: z.string().describe("City or region to search"),
+  country: z.string().describe("Country as a lowercase code, e.g. in, us, gb"),
+  maxDaysOld: z.number().describe("How recent postings must be, in days"),
+  target: z.number().describe("Target number of postings"),
+});
+
+// SECOND PAUSE: the user approves or edits the plan before any fetching
+const reviewPlan = async (s) => {
+  if (process.env.AUTO_APPROVE_PLAN === "true") {
+    return { runNotes: ["Search plan auto-approved (AUTO_APPROVE_PLAN is on)"] };
+  }
+
+  const decision = interrupt({ kind: "review_plan", plan: s.searchPlan }); // graph pauses here
+
+  const instruction = String(decision?.instruction ?? "").trim();
+  if (decision?.approve || !instruction) {
+    return { runNotes: ["Search plan approved by the user"] };
+  }
+
+  try {
+    const raw = await model.withStructuredOutput(editSchema).invoke(
+      `Here is a job search plan: ${JSON.stringify(s.searchPlan)}
+The user wants this change: "${instruction}"
+Return the full updated plan. Change only what the user asked for.
+Keep the first title as it is unless the user asks to change it.`
+    );
+    const cleaned = String(raw.country).toLowerCase().trim();
+    const mapped = COUNTRY_ALIASES[cleaned] ?? cleaned;
+    const valid = ADZUNA_COUNTRIES.includes(mapped);
+
+    const searchPlan = {
+      ...s.searchPlan,
+      ...raw,
+      country: valid ? mapped : s.searchPlan.country,
+      requestedLocation: raw.location || s.searchPlan.requestedLocation,
+    };
+    return {
+      searchPlan,
+      runNotes: [`Plan edited by the user ("${instruction}"): ${JSON.stringify(searchPlan)}`],
+    };
+  } catch (err) {
+    return {
+      runNotes: [`Could not apply the user's edit ("${instruction}"), kept the original plan`],
+    };
+  }
 };
 
 const fetchPostings = async (s) => {
@@ -234,6 +283,7 @@ export const graph = new StateGraph(State)
   .addNode("checkClarity", checkClarity)
   .addNode("clarify", clarify)
   .addNode("plan", plan)
+  .addNode("reviewPlan", reviewPlan)
   .addNode("fetch", fetchPostings)
   .addNode("broaden", broaden)
   .addNode("analyze", analyze)
@@ -242,7 +292,8 @@ export const graph = new StateGraph(State)
   .addEdge("intake", "checkClarity")
   .addConditionalEdges("checkClarity", routeAfterClarity, { clarify: "clarify", plan: "plan" })
   .addEdge("clarify", "plan")
-  .addEdge("plan", "fetch")
+  .addEdge("plan", "reviewPlan")
+  .addEdge("reviewPlan", "fetch")
   .addConditionalEdges("fetch", routeAfterFetch, { broaden: "broaden", analyze: "analyze" })
   .addEdge("broaden", "fetch")
   .addEdge("analyze", "writeBrief")
