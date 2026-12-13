@@ -126,7 +126,7 @@ function salaryStats(postings, currency) {
 function recencyStats(postings) {
   const ages = postings
     .map((p) => (Date.now() - new Date(p.created).getTime()) / 86400000)
-    .filter((a) => Number.isFinite(a))
+    .filter((a) => Number.isFinite(a) && a >= 0)
     .sort((a, b) => a - b);
   return {
     last7Days: ages.filter((a) => a <= 7).length,
