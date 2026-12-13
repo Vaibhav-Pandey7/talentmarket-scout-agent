@@ -17,6 +17,6 @@ while (result.__interrupt__?.length) {
   result = await graph.invoke(new Command({ resume: answers }), config);
 }
 
-console.log("\nBRIEF:", result.brief);
+console.log("\nBRIEF:", JSON.stringify(result.brief, null, 2));
 console.log("\nRUN NOTES:\n- " + result.runNotes.join("\n- "));
 rl.close();

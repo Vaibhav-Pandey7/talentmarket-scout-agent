@@ -2,7 +2,8 @@ import { StateGraph, START, END, MemorySaver, interrupt } from "@langchain/langg
 import { State } from "./state.js";
 import { z } from "zod";
 import { model } from "./llm.js";
-import { searchJobsTool, searchJobsRaw } from "./tools/adzuna.js";
+import { searchJobsTool, searchJobsRaw , searchJobsPaged} from "./tools/adzuna.js";
+import { runAnalysis } from "./analysis.js";
 
 const intake = async (s) => ({
   runNotes: [`Request: ${s.request.role} in ${s.request.location}`],
@@ -145,7 +146,7 @@ Call it once per title variant. ${broader}`
   const found = [];
   for (const args of argsList) {
     try {
-      const r = await searchJobsRaw(args);
+      const r = await searchJobsPaged(args);
       found.push(...r.postings);
       notes.push(`Searched "${args.role}" in ${args.location}: ${r.postings.length} of ${r.total}`);
     } catch (err) {
@@ -174,10 +175,14 @@ const broaden = async (s) => ({
   runNotes: [`Too few postings, broadening search (retry ${s.retryCount + 1})`],
 });
 
-const analyze = async (s) => ({ analysis: { count: s.postings.length } });
+const analyze = async (s) => {
+  const { analysis, notes } = await runAnalysis(s.postings, s.request.role, s.searchPlan.country);
+  return { analysis, runNotes: notes };
+};
 
+// STUB, replaced when we write the real brief
 const writeBrief = async (s) => ({
-  brief: { summary: `Stub brief based on ${s.analysis.count} postings` },
+  brief: { summary: "Stub brief", analysis: s.analysis },
 });
 
 // the two routing decisions
