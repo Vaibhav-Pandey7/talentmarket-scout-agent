@@ -145,6 +145,31 @@ function normalizeSkill(raw) {
 }
 
 export async function runAnalysis(postings, role, country) {
+    if (postings.length === 0) {
+    return {
+      analysis: {
+        totalFetched: 0,
+        relevantPostings: 0,
+        batches: 0,
+        postingsWithSkills: 0,
+        failedBatches: 0,
+        recency: { last7Days: 0, medianAgeDays: null },
+        topEmployers: [],
+        salary: {
+          disclosedCount: 0,
+          disclosureShare: 0,
+          median: null,
+          p25: null,
+          p75: null,
+          currency: CURRENCY[country] ?? null,
+          period: "year",
+        },
+        topSkills: [],
+      },
+      notes: ["No postings were found, so there was nothing to analyse"],
+    };
+  }
+  
   const notes = [];
   const batches = [];
   for (let i = 0; i < postings.length; i += BATCH_SIZE) {

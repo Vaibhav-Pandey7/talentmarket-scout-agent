@@ -19,6 +19,6 @@ while (result.__interrupt__?.length) {
 }
 
 console.log("\nBRIEF:", JSON.stringify(result.brief, null, 2));
-const files = saveBrief(result.brief, `${result.searchPlan.titles[0]} in ${result.searchPlan.location}`);
+const files = saveBrief(result.brief, `${result.searchPlan.titles[0]} in ${result.searchPlan.requestedLocation}`);
 console.log(`\nSaved: ${files.json} and ${files.md}`);
 rl.close();

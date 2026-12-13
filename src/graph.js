@@ -116,7 +116,7 @@ Rules:
   const mapped = COUNTRY_ALIASES[cleaned] ?? cleaned;
   const valid = ADZUNA_COUNTRIES.includes(mapped);
 
-  const searchPlan = { ...raw, country: valid ? mapped : "in" };
+    const searchPlan = { ...raw, country: valid ? mapped : "in", requestedLocation: raw.location };
 
   return {
     searchPlan,
@@ -139,9 +139,15 @@ Call it once per title variant. ${broader}`
   );
 
   const calls = ai.tool_calls ?? [];
-  const argsList = calls.length
+    const argsList = (calls.length
     ? calls.map((c) => c.args)
-    : p.titles.map((t) => ({ role: t, location: p.location, country: p.country, maxDaysOld: p.maxDaysOld }));
+    : p.titles.map((t) => ({ role: t }))
+  ).map((a) => ({
+    ...a,
+    location: p.location,
+    country: p.country,
+    maxDaysOld: p.maxDaysOld,
+  }));
 
   const notes = [];
   const found = [];
@@ -149,7 +155,7 @@ Call it once per title variant. ${broader}`
     try {
       const r = await searchJobsPaged(args);
       found.push(...r.postings);
-      notes.push(`Searched "${args.role}" in ${args.location}: ${r.postings.length} of ${r.total}`);
+      notes.push(`Searched "${args.role}" in ${args.location || "whole country"}: ${r.postings.length} of ${r.total}`);
     } catch (err) {
       notes.push(`Search failed for "${args.role}": ${err.message}`);
     }
@@ -170,11 +176,39 @@ Call it once per title variant. ${broader}`
   return { postings, runNotes: notes };
 };
 
-const broaden = async (s) => ({
-  retryCount: s.retryCount + 1,
-  searchPlan: { ...s.searchPlan, maxDaysOld: s.searchPlan.maxDaysOld * 2 },
-  runNotes: [`Too few postings, broadening search (retry ${s.retryCount + 1})`],
+const broadenSchema = z.object({
+  location: z.string().describe("Wider location. Empty string means the whole country."),
+  titles: z.array(z.string()).min(1).max(4).describe("Related or more general job titles"),
 });
+
+const broaden = async (s) => {
+  const step = s.retryCount + 1;
+  const p = s.searchPlan;
+  const original = p.titles[0];
+  let searchPlan = { ...p, maxDaysOld: p.maxDaysOld * 2 };
+  let note = `Too few postings, broadening search (retry ${step}): longer date range`;
+
+  try {
+    const wider = await model.withStructuredOutput(broadenSchema).invoke(
+      `A job search found too few postings.
+Current plan: ${JSON.stringify(p)}
+This is broadening attempt ${step} of 2.
+${
+  step === 1
+    ? "Widen the location to the surrounding state or region, and add 2-3 related or more general titles."
+    : "Search the whole country (location as an empty string) and use broad, general titles for this kind of work."
+}
+Keep the same job family. Return at most 4 titles.`
+    );
+    const titles = [original, ...wider.titles.filter((t) => t !== original)].slice(0, 5);
+    searchPlan = { ...searchPlan, location: wider.location, titles };
+    note = `Too few postings, broadening search (retry ${step}): location "${wider.location || "whole country"}", titles ${JSON.stringify(titles)}`;
+  } catch (err) {
+    note += " (model could not suggest wider titles, kept the old ones)";
+  }
+
+  return { retryCount: step, searchPlan, runNotes: [note] };
+};
 
 const analyze = async (s) => {
   const { analysis, notes } = await runAnalysis(s.postings, s.request.role, s.searchPlan.country);

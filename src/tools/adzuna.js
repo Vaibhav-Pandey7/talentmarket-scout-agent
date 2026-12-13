@@ -56,6 +56,7 @@ export async function searchJobsRaw({ role, location, country = "in", maxDaysOld
     max_days_old: String(maxDaysOld),
     "content-type": "application/json",
   });
+  if (!location) params.delete("where");
   const url = `${BASE_URL}/${country}/search/${page}?${params}`;
 
   // dev cache: same search = no new API call
