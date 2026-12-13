@@ -49,8 +49,8 @@ const batchSchema = z.object({
   postings: z.array(
     z.object({
       id: z.string().describe("Copy the posting ID exactly"),
-      relevant: z.boolean().describe("false ONLY if clearly a different profession"),
-      reason: z.string().describe("Max 8 words on why it is not relevant, or empty string if relevant"),
+      reason: z.string().describe("One short sentence: does this posting match the researched role or a close variant, and why"),
+      relevant: z.boolean().describe("true if the reason says it matches the role or a close variant; false only if the reason says it is a clearly different job"),
       skills: z.array(z.string()).max(12).describe("Specific tools, languages or techniques named in the posting"),
     })
   ),

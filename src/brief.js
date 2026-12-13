@@ -46,7 +46,8 @@ function buildInsights(a) {
     });
   } else {
     let conf = confidenceFor(s.disclosedCount);
-    if (s.disclosureShare < 0.25 && conf === "High") conf = "Medium"; // few postings show pay
+    if (s.disclosureShare < 0.1) conf = "Low"; // pay shown in under 10% of postings
+    else if (s.disclosureShare < 0.25 && conf === "High") conf = "Medium";
     insights.push({
       topic: "Compensation",
       finding: `Median ${money(s.median, s.currency)} per ${s.period}; middle 50% between ${money(s.p25, s.currency)} and ${money(s.p75, s.currency)}. Only ${percent(s.disclosureShare)} of postings disclosed pay (${s.disclosedCount} postings).`,
@@ -123,6 +124,7 @@ export async function buildBrief(state) {
   }
   if (analysis.failedBatches > 0) assumptions.push(`${analysis.failedBatches} analysis batch(es) failed and were skipped.`);
   assumptions.push("Salaries exclude Adzuna's predicted values and are treated as annual amounts.");
+  assumptions.push("Postings are a capped sample (up to 200 per title searched), not the full market, so volume figures understate the real number of openings.");
   if (!narrative) assumptions.push("The model could not write the summary and outlook, so a default was used.");
 
   const n = narrative ?? {

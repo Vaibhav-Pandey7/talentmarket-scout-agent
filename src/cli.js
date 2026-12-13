@@ -2,6 +2,7 @@ import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { Command } from "@langchain/langgraph";
 import { graph } from "./graph.js";
+import { saveBrief } from "./output.js";
 
 const rl = readline.createInterface({ input, output });
 const role = await rl.question("Role: ");
@@ -18,5 +19,6 @@ while (result.__interrupt__?.length) {
 }
 
 console.log("\nBRIEF:", JSON.stringify(result.brief, null, 2));
-console.log("\nRUN NOTES:\n- " + result.runNotes.join("\n- "));
+const files = saveBrief(result.brief, `${result.searchPlan.titles[0]} in ${result.searchPlan.location}`);
+console.log(`\nSaved: ${files.json} and ${files.md}`);
 rl.close();
