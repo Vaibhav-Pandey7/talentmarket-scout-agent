@@ -37,8 +37,7 @@ function buildInsights(a, broadened) {
 
   // demand
   const employers =
-    a.topEmployers.map((e) => `${e.name} (${e.count})`).join(", ") ||
-    "none identified";
+    a.topEmployers.map((e) => `${e.name} (${e.count})`).join(", ") || "none identified";
   insights.push({
     topic: "Demand and volume",
     finding: `${a.relevantPostings} relevant postings (${a.totalFetched} fetched). ${a.recency.last7Days} were posted in the last 7 days, and the median posting is ${a.recency.medianAgeDays ?? "n/a"} days old. Top employers: ${employers}.`,
@@ -57,12 +56,18 @@ function buildInsights(a, broadened) {
     });
   } else {
     let conf = confidenceFor(s.disclosedCount);
-    if (s.disclosureShare < 0.1)
-      conf = "Low"; // pay shown in under 10% of postings
+    if (s.disclosureShare < 0.1) conf = "Low"; // pay shown in under 10% of postings
     else if (s.disclosureShare < 0.25 && conf === "High") conf = "Medium";
+    // converting hourly pay is a guess, so never call that evidence High
+    if (s.convertedFromHourly > 0 && conf === "High") conf = "Medium";
+
+    const converted =
+      s.convertedFromHourly > 0
+        ? ` ${s.convertedFromHourly} of these looked hourly and were converted to yearly.`
+        : "";
     insights.push({
       topic: "Compensation",
-      finding: `Median ${money(s.median, s.currency)} per ${s.period}; middle 50% between ${money(s.p25, s.currency)} and ${money(s.p75, s.currency)}. Only ${percent(s.disclosureShare)} of postings disclosed pay (${s.disclosedCount} postings).`,
+      finding: `Median ${money(s.median, s.currency)} per ${s.period}; middle 50% between ${money(s.p25, s.currency)} and ${money(s.p75, s.currency)}. Only ${percent(s.disclosureShare)} of postings disclosed pay (${s.disclosedCount} postings).${converted}`,
       confidence: conf,
       postingsBehind: s.disclosedCount,
     });
@@ -97,6 +102,19 @@ function salaryBand(s) {
   return `${money(s.p25, s.currency)} to ${money(s.p75, s.currency)} per ${s.period} (middle 50% of only ${s.disclosedCount} postings that disclosed pay, treat as indicative)`;
 }
 
+// the one place that states how salary periods were handled
+function salaryAssumption(s) {
+  let text =
+    "Salaries exclude Adzuna's predicted values and are assumed to be yearly amounts, which is how Adzuna normally reports them.";
+  if (s.currency && s.hourlyThreshold) {
+    text += ` Figures below ${money(s.hourlyThreshold, s.currency)} look hourly and are converted to yearly at 2,080 hours per year (${s.convertedFromHourly} posting(s) converted).`;
+  } else {
+    text += " The currency is unknown, so the pay period was not checked.";
+  }
+  text += " Monthly pay cannot be detected reliably, so it is not converted.";
+  return text;
+}
+
 async function writeNarrative(role, location, analysis, insights, scopeNote) {
   const prompt = `You are writing part of a talent market brief for a hiring manager.
 Role: ${role}
@@ -121,6 +139,7 @@ Write:
       if (attempt === 2) return null;
     }
   }
+  return null;
 }
 
 export async function buildBrief(state) {
@@ -129,56 +148,38 @@ export async function buildBrief(state) {
   const location = searchPlan.requestedLocation ?? searchPlan.location;
   const broadened = retryCount > 0;
   const scopeNote = broadened
-    ? `The original search for "${role}" in ${location} found too few postings, so it was broadened to location "${searchPlan.location || "whole country"}" and titles ${JSON.stringify(searchPlan.titles)}. The postings are related roles, not exact matches.`
+    ? `The original search for "${role}" in ${location} found too few relevant postings, so it was broadened to location "${searchPlan.location || "whole country"}" and titles ${JSON.stringify(searchPlan.titles)}. The postings are related roles, not exact matches.`
     : "";
 
   const insights = buildInsights(analysis, broadened);
   const noData = analysis.relevantPostings === 0;
-  const failedSearches = state.runNotes.filter((x) =>
-    x.startsWith("Search failed"),
-  ).length;
+  const failedSearches = state.runNotes.filter((x) => x.startsWith("Search failed")).length;
   const apiFailed = noData && failedSearches > 0;
-  const narrative = noData
-    ? null
-    : await writeNarrative(role, location, analysis, insights, scopeNote);
+  const narrative = noData ? null : await writeNarrative(role, location, analysis, insights, scopeNote);
 
   const assumptions = [];
   if (retryCount > 0)
-    assumptions.push(
-      `Search was broadened ${retryCount} time(s) because too few postings were found.`,
-    );
+    assumptions.push(`Search was broadened ${retryCount} time(s) because too few relevant postings were found.`);
   if (broadened) assumptions.push(scopeNote);
   if (failedSearches > 0)
-    assumptions.push(
-      `${failedSearches} search call(s) to Adzuna failed with errors, see the run notes above.`,
-    );
-  if (analysis.relevantPostings < CONFIDENCE.medium) {
-    assumptions.push(
-      `Only ${analysis.relevantPostings} relevant postings were found, so findings are thin.`,
-    );
-  }
+    assumptions.push(`${failedSearches} search call(s) to Adzuna failed with errors, see the run notes above.`);
+  if (analysis.relevantPostings < CONFIDENCE.medium)
+    assumptions.push(`Only ${analysis.relevantPostings} relevant postings were found, so findings are thin.`);
   if (analysis.failedBatches > 0)
-    assumptions.push(
-      `${analysis.failedBatches} analysis batch(es) failed and were skipped.`,
-    );
+    assumptions.push(`${analysis.failedBatches} analysis batch(es) failed and were skipped.`);
+  assumptions.push(salaryAssumption(analysis.salary));
   assumptions.push(
-    "Salaries exclude Adzuna's predicted values and are treated as annual amounts.",
-  );
-  assumptions.push(
-    "Postings are a capped sample (up to 200 per title searched), not the full market, so volume figures understate the real number of openings.",
+    "Postings are a capped sample (up to 200 per title searched), not the full market, so volume figures understate the real number of openings."
   );
   if (!noData && !narrative)
-    assumptions.push(
-      "The model could not write the summary and outlook, so a default was used.",
-    );
+    assumptions.push("The model could not write the summary and outlook, so a default was used.");
 
   const n = apiFailed
     ? {
         summary: `The job data could not be retrieved: all ${failedSearches} searches for ${role} in ${location} failed with API errors (for example an invalid key or a rate limit). This says nothing about the market itself, so please check the API settings and run again.`,
         recommendedTitle: role,
         outlook: "Hard to fill",
-        outlookReason:
-          "Placeholder label only: no data was retrieved, so no outlook can be given.",
+        outlookReason: "Placeholder label only: no data was retrieved, so no outlook can be given.",
       }
     : noData
       ? {
@@ -192,8 +193,7 @@ export async function buildBrief(state) {
           summary: `Found ${analysis.relevantPostings} relevant postings for ${role} in ${location}.`,
           recommendedTitle: role,
           outlook: "Competitive",
-          outlookReason:
-            "Default used because the model could not produce an outlook.",
+          outlookReason: "Default used because the model could not produce an outlook.",
         });
 
   return briefSchema.parse({

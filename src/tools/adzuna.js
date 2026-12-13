@@ -6,6 +6,8 @@ import { z } from "zod";
 
 const BASE_URL = "https://api.adzuna.com/v1/api/jobs";
 const CACHE_DIR = ".cache";
+const REQUEST_TIMEOUT_MS = 15000;
+const MAX_PAGES = 4; // 4 pages x 50 = up to 200 postings per search
 
 const searchSchema = z.object({
   role: z.string().describe("Job title to search for, e.g. 'Data Analyst'"),
@@ -15,20 +17,32 @@ const searchSchema = z.object({
   page: z.number().default(1).describe("Result page, starting at 1"),
 });
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Retries only what can succeed on a second try: network errors, timeouts,
+// rate limits (429) and server errors (5xx). Anything else (401, 404, ...)
+// fails immediately, so a bad key is not tried three times.
 async function fetchWithRetry(url, tries = 3) {
+  let lastError;
   for (let attempt = 1; attempt <= tries; attempt++) {
+    let res;
     try {
-      const res = await fetch(url);
-      if (res.ok) return await res.json();
-      const retryable = res.status === 429 || res.status >= 500;
-      if (!retryable || attempt === tries) {
-        throw new Error(`Adzuna error ${res.status}`);
-      }
+      res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (err) {
-      if (attempt === tries) throw err;
+      lastError = err; // network error or timeout: worth retrying
+      if (attempt < tries) await sleep(1000 * attempt);
+      continue;
     }
-    await new Promise((r) => setTimeout(r, 1000 * attempt));
+
+    if (res.ok) return await res.json();
+
+    const error = new Error(`Adzuna error ${res.status}`);
+    const retryable = res.status === 429 || res.status >= 500;
+    if (!retryable) throw error; // not retryable: stop right away
+    lastError = error;
+    if (attempt < tries) await sleep(1000 * attempt);
   }
+  throw lastError;
 }
 
 function normalize(job) {
@@ -56,7 +70,7 @@ export async function searchJobsRaw({ role, location, country = "in", maxDaysOld
     max_days_old: String(maxDaysOld),
     "content-type": "application/json",
   });
-  if (!location) params.delete("where");
+  if (!location) params.delete("where"); // empty location = whole country
   const url = `${BASE_URL}/${country}/search/${page}?${params}`;
 
   // dev cache: same search = no new API call
@@ -72,7 +86,6 @@ export async function searchJobsRaw({ role, location, country = "in", maxDaysOld
   fs.writeFileSync(cachePath, JSON.stringify(out));
   return out;
 }
-const MAX_PAGES = 4; // 4 pages x 50 = up to 200 postings per search
 
 export async function searchJobsPaged(args, maxPages = MAX_PAGES) {
   const all = [];
@@ -90,6 +103,7 @@ export async function searchJobsPaged(args, maxPages = MAX_PAGES) {
   }
   return { total, postings: all };
 }
+
 // The LangChain tool the model sees and can call
 export const searchJobsTool = tool(
   async (args) => {

@@ -1,51 +1,39 @@
 import { StateGraph, START, END, MemorySaver, interrupt } from "@langchain/langgraph";
-import { State } from "./state.js";
 import { z } from "zod";
+import { State } from "./state.js";
 import { model } from "./llm.js";
-import { searchJobsTool, searchJobsRaw , searchJobsPaged} from "./tools/adzuna.js";
-import { runAnalysis } from "./analysis.js";
+import { searchJobsTool, searchJobsPaged } from "./tools/adzuna.js";
+import { screenPostings, relevantPostings, computeAnalysis } from "./analysis.js";
 import { buildBrief } from "./brief.js";
+
+// ---------- constants ----------
+
+const ADZUNA_COUNTRIES = ["au", "at", "br", "ca", "de", "fr", "gb", "in", "it", "mx", "nl", "nz", "pl", "sg", "us", "za"];
+
+const COUNTRY_ALIASES = {
+  india: "in",
+  usa: "us",
+  "united states": "us",
+  uk: "gb",
+  "united kingdom": "gb",
+};
+
+// minimum number of RELEVANT postings before we stop broadening
+const MIN_RELEVANT = 30;
+const MAX_RETRIES = 2;
+
+// returns a valid lowercase country code, or the fallback
+function cleanCountry(value, fallback = null) {
+  const cleaned = String(value ?? "").toLowerCase().trim();
+  const mapped = COUNTRY_ALIASES[cleaned] ?? cleaned;
+  return ADZUNA_COUNTRIES.includes(mapped) ? mapped : fallback;
+}
+
+// ---------- intake and clarify (pause 1) ----------
 
 const intake = async (s) => ({
   runNotes: [`Request: ${s.request.role} in ${s.request.location}`],
 });
-
-// STUB: later the LLM decides this
-// const checkClarity = async (s) => {
-//   const vague = s.request.role.trim().toLowerCase() === "engineer";
-//   return {
-//     needsClarification: vague,
-//     questions: vague
-//       ? ["Which kind of engineer (software, civil, mechanical)?", "Whole state or a specific city?"]
-//       : [],
-//   };
-// };
-
-// const clarify = async (s) => {
-//   const answers = interrupt({ questions: s.questions }); // graph pauses here
-//   return {
-//     answers,
-//     runNotes: [`Asked ${s.questions.length} questions`, `Answers: ${JSON.stringify(answers)}`],
-//   };
-// };
-
-// const plan = async (s) => ({
-//   searchPlan: { titles: [s.request.role], location: s.request.location, target: 50 },
-// });
-
-// // STUB: fake data, few postings first, more after broadening
-// const fetchPostings = async (s) => {
-//   const n = s.retryCount === 0 ? 3 : 40;
-//   return {
-//     postings: Array.from({ length: n }, (_, i) => ({ id: i, title: s.request.role })),
-//     runNotes: [`Fetched ${n} postings (retry ${s.retryCount})`],
-//   };
-// };
-
-// const broaden = async (s) => ({
-//   retryCount: s.retryCount + 1,
-//   runNotes: [`Too few postings, broadening search (retry ${s.retryCount + 1})`],
-// });
 
 const clarifySchema = z.object({
   isClear: z.boolean().describe("true if role and location are specific enough to search"),
@@ -54,7 +42,7 @@ const clarifySchema = z.object({
 
 const checkClarity = async (s) => {
   const result = await model.withStructuredOutput(clarifySchema).invoke(
-   `A user wants a job market report for hiring.
+    `A user wants a job market report for hiring.
 Role: ${s.request.role}
 Location: ${s.request.location}
 Details: ${s.request.details || "none"}
@@ -67,7 +55,11 @@ Rules:
 - Ask at most 3 questions.`
   );
   const vague = !result.isClear && result.questions.length > 0;
-  return { needsClarification: vague, questions: vague ? result.questions : [] };
+  return {
+    needsClarification: vague,
+    questions: vague ? result.questions : [],
+    runNotes: vague ? [] : ["Request was clear, so no clarifying questions were needed"],
+  };
 };
 
 const clarify = async (s) => {
@@ -76,19 +68,14 @@ const clarify = async (s) => {
   return {
     answers,
     request: { ...s.request, details: `${s.request.details}\n${qa}`.trim() },
-    runNotes: [`Asked ${s.questions.length} questions`, `Answers: ${JSON.stringify(answers)}`],
+    runNotes: [
+      `Clarifying questions asked: ${JSON.stringify(s.questions)}`,
+      `Answers given: ${JSON.stringify(answers)}`,
+    ],
   };
 };
 
-const ADZUNA_COUNTRIES = ["au", "at", "br", "ca", "de", "fr", "gb", "in", "it", "mx", "nl", "nz", "pl", "sg", "us", "za"];
-
-const COUNTRY_ALIASES = {
-  india: "in",
-  usa: "us",
-  "united states": "us",
-  uk: "gb",
-  "united kingdom": "gb",
-};
+// ---------- plan and review (pause 2) ----------
 
 const planSchema = z.object({
   titles: z.array(z.string()).min(1).max(4).describe("Job title variants to search"),
@@ -112,17 +99,14 @@ Rules:
 - Give a country code, maxDaysOld around 30, and a target of 50-100.`
   );
 
-  const cleaned = String(raw.country).toLowerCase().trim();
-  const mapped = COUNTRY_ALIASES[cleaned] ?? cleaned;
-  const valid = ADZUNA_COUNTRIES.includes(mapped);
-
-    const searchPlan = { ...raw, country: valid ? mapped : "in", requestedLocation: raw.location };
+  const country = cleanCountry(raw.country);
+  const searchPlan = { ...raw, country: country ?? "in", requestedLocation: raw.location };
 
   return {
     searchPlan,
     runNotes: [
       `Plan: ${JSON.stringify(searchPlan)}`,
-      ...(valid ? [] : [`Unrecognised country "${raw.country}", defaulted to "in"`]),
+      ...(country ? [] : [`Unrecognised country "${raw.country}", defaulted to "in"`]),
     ],
   };
 };
@@ -155,14 +139,10 @@ The user wants this change: "${instruction}"
 Return the full updated plan. Change only what the user asked for.
 Keep the first title as it is unless the user asks to change it.`
     );
-    const cleaned = String(raw.country).toLowerCase().trim();
-    const mapped = COUNTRY_ALIASES[cleaned] ?? cleaned;
-    const valid = ADZUNA_COUNTRIES.includes(mapped);
-
     const searchPlan = {
       ...s.searchPlan,
       ...raw,
-      country: valid ? mapped : s.searchPlan.country,
+      country: cleanCountry(raw.country, s.searchPlan.country),
       requestedLocation: raw.location || s.searchPlan.requestedLocation,
     };
     return {
@@ -176,29 +156,38 @@ Keep the first title as it is unless the user asks to change it.`
   }
 };
 
+// ---------- fetch ----------
+
 const fetchPostings = async (s) => {
   const p = s.searchPlan;
+  const notes = [];
   const broader =
     s.retryCount > 0
-      ? "Earlier searches found too few postings, so also try broader or related titles."
+      ? "Earlier searches found too few relevant postings, so also try broader or related titles."
       : "";
-  const ai = await model.bindTools([searchJobsTool]).invoke(
-    `Use the search_jobs tool to collect postings for this plan: ${JSON.stringify(p)}.
-Call it once per title variant. ${broader}`
-  );
 
-  const calls = ai.tool_calls ?? [];
-    const argsList = (calls.length
-    ? calls.map((c) => c.args)
-    : p.titles.map((t) => ({ role: t }))
-  ).map((a) => ({
-    ...a,
+  // the model chooses which title variants to search (tool calling)
+  let calls = [];
+  try {
+    const ai = await model.bindTools([searchJobsTool]).invoke(
+      `Use the search_jobs tool to collect postings for this plan: ${JSON.stringify(p)}.
+Call it once per title variant. ${broader}`
+    );
+    calls = ai.tool_calls ?? [];
+  } catch (err) {
+    notes.push(`Tool calling failed (${err.message}), searching the planned titles instead`);
+  }
+
+  // location, country and date range always come from the plan, so broadening cannot be ignored
+  const roles = calls.length ? calls.map((c) => c.args?.role).filter(Boolean) : p.titles;
+  const uniqueRoles = [...new Set(roles)].slice(0, 5);
+  const argsList = uniqueRoles.map((role) => ({
+    role,
     location: p.location,
     country: p.country,
     maxDaysOld: p.maxDaysOld,
   }));
 
-  const notes = [];
   const found = [];
   for (const args of argsList) {
     try {
@@ -225,6 +214,29 @@ Call it once per title variant. ${broader}`
   return { postings, runNotes: notes };
 };
 
+// ---------- screen: relevance + skills, only for postings not screened yet ----------
+
+const screen = async (s) => {
+  const role = s.searchPlan.titles[0];
+  // after broadening, related titles also count as relevant
+  const roleForScreening =
+    s.retryCount > 0 ? `${role}, or any of these related roles: ${s.searchPlan.titles.join(", ")}` : role;
+
+  const todo = s.postings.filter((p) => !(p.id in s.screening));
+  const { screening, stats, notes } = await screenPostings(todo, roleForScreening);
+
+  const merged = { ...s.screening, ...screening };
+  const relevantCount = relevantPostings(s.postings, merged, role).length;
+
+  return {
+    screening,
+    screenStats: stats,
+    runNotes: [...notes, `Relevant postings so far: ${relevantCount} of ${s.postings.length}`],
+  };
+};
+
+// ---------- broaden ----------
+
 const broadenSchema = z.object({
   location: z.string().describe("Wider location. Empty string means the whole country."),
   titles: z.array(z.string()).min(1).max(4).describe("Related or more general job titles"),
@@ -235,13 +247,13 @@ const broaden = async (s) => {
   const p = s.searchPlan;
   const original = p.titles[0];
   let searchPlan = { ...p, maxDaysOld: p.maxDaysOld * 2 };
-  let note = `Too few postings, broadening search (retry ${step}): longer date range`;
+  let note = `Too few relevant postings, broadening search (retry ${step}): longer date range`;
 
   try {
     const wider = await model.withStructuredOutput(broadenSchema).invoke(
-      `A job search found too few postings.
+      `A job search found too few relevant postings.
 Current plan: ${JSON.stringify(p)}
-This is broadening attempt ${step} of 2.
+This is broadening attempt ${step} of ${MAX_RETRIES}.
 ${
   step === 1
     ? "Widen the location to the surrounding state or region, and add 2-3 related or more general titles."
@@ -251,7 +263,7 @@ Keep the same job family. Return at most 4 titles.`
     );
     const titles = [original, ...wider.titles.filter((t) => t !== original)].slice(0, 5);
     searchPlan = { ...searchPlan, location: wider.location, titles };
-    note = `Too few postings, broadening search (retry ${step}): location "${wider.location || "whole country"}", titles ${JSON.stringify(titles)}`;
+    note = `Too few relevant postings, broadening search (retry ${step}): location "${wider.location || "whole country"}", titles ${JSON.stringify(titles)}`;
   } catch (err) {
     note += " (model could not suggest wider titles, kept the old ones)";
   }
@@ -259,24 +271,31 @@ Keep the same job family. Return at most 4 titles.`
   return { retryCount: step, searchPlan, runNotes: [note] };
 };
 
+// ---------- analyze and write the brief ----------
+
 const analyze = async (s) => {
-  const { analysis, notes } = await runAnalysis(s.postings, s.request.role, s.searchPlan.country);
+  const { analysis, notes } = computeAnalysis(
+    s.postings,
+    s.screening,
+    s.searchPlan.titles[0],
+    s.searchPlan.country,
+    s.screenStats
+  );
   return { analysis, runNotes: notes };
 };
 
-// STUB, replaced when we write the real brief
-// const writeBrief = async (s) => ({
-//   brief: { summary: "Stub brief", analysis: s.analysis },
-// });
-
 const writeBrief = async (s) => ({ brief: await buildBrief(s) });
 
-// the two routing decisions
-const routeAfterClarity = (s) => (s.needsClarification ? "clarify" : "plan");
-const MIN_POSTINGS = 30;
+// ---------- the two routing decisions ----------
 
-const routeAfterFetch = (s) =>
-  s.postings.length < MIN_POSTINGS && s.retryCount < 2 ? "broaden" : "analyze";
+// decision 1: is the request clear?
+const routeAfterClarity = (s) => (s.needsClarification ? "clarify" : "plan");
+
+// decision 2: do we have enough RELEVANT postings?
+const routeAfterScreen = (s) => {
+  const relevant = relevantPostings(s.postings, s.screening, s.searchPlan.titles[0]).length;
+  return relevant < MIN_RELEVANT && s.retryCount < MAX_RETRIES ? "broaden" : "analyze";
+};
 
 export const graph = new StateGraph(State)
   .addNode("intake", intake)
@@ -285,6 +304,7 @@ export const graph = new StateGraph(State)
   .addNode("plan", plan)
   .addNode("reviewPlan", reviewPlan)
   .addNode("fetch", fetchPostings)
+  .addNode("screen", screen)
   .addNode("broaden", broaden)
   .addNode("analyze", analyze)
   .addNode("writeBrief", writeBrief)
@@ -294,7 +314,8 @@ export const graph = new StateGraph(State)
   .addEdge("clarify", "plan")
   .addEdge("plan", "reviewPlan")
   .addEdge("reviewPlan", "fetch")
-  .addConditionalEdges("fetch", routeAfterFetch, { broaden: "broaden", analyze: "analyze" })
+  .addEdge("fetch", "screen")
+  .addConditionalEdges("screen", routeAfterScreen, { broaden: "broaden", analyze: "analyze" })
   .addEdge("broaden", "fetch")
   .addEdge("analyze", "writeBrief")
   .addEdge("writeBrief", END)

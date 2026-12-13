@@ -1,20 +1,20 @@
 # Talent Market Brief: Software Engineer in Texas
 
 ## Summary
-The Texas market for Software Engineers shows high activity with 709 relevant postings and a median age of 10 days, indicating consistent demand. Compensation data is limited, with only 14% of employers disclosing salary, though the median reported pay is $140,000 per year.
+The Texas market for Software Engineers is highly active, with 670 relevant job postings identified and a significant volume of 240 new listings appearing in the last week. Employers such as Elastic, Apex Systems, and Charles Schwab are currently driving demand, with Java, Python, and Angular emerging as the most requested technical skills.
 
 ## Insights
-- **Demand and volume** [High confidence, 709 postings]: 709 relevant postings (728 fetched). 256 were posted in the last 7 days, and the median posting is 10 days old. Top employers: Elastic (33), DataAnnotation (29), Apex Systems (21), Charles Schwab (13), SpaceX (13).
-- **Compensation** [Medium confidence, 96 postings]: Median $140,000 per year; middle 50% between $119,900 and $175,425. Only 14% of postings disclosed pay (96 postings).
-- **Skills** [High confidence, 708 postings]: Most requested skills, counted once per posting: java (15%), python (8%), angular (8%), .net (7%), aws (6%).
+- **Demand and volume** [High confidence, 670 postings]: 670 relevant postings (728 fetched). 240 were posted in the last 7 days, and the median posting is 10 days old. Top employers: Elastic (33), Apex Systems (20), Charles Schwab (13), SpaceX (13), Deloitte (12).
+- **Compensation** [Medium confidence, 95 postings]: Median $140,000 per year; middle 50% between $119,800 and $173,975. Only 14% of postings disclosed pay (95 postings).
+- **Skills** [High confidence, 670 postings]: Most requested skills, counted once per posting: java (16%), python (8%), angular (8%), .net (8%), aws (6%).
 
 ## Recommendations
 - **Job title:** Software Engineer
-- **Salary band:** $119,900 to $175,425 per year (middle 50% of only 96 postings that disclosed pay, treat as indicative)
+- **Salary band:** $119,800 to $173,975 per year (middle 50% of only 95 postings that disclosed pay, treat as indicative)
 - **Lead the ad with:** java, python, angular, .net, aws
 
 ## Hiring outlook
-**Competitive**: High volume of recent job postings from diverse employers indicates a competitive landscape for talent.
+**Competitive**: High demand is evidenced by 670 active postings and a median age of only 10 days, indicating a fast-paced hiring environment.
 
 ## Run notes
 - Request: engineer in texas
@@ -27,8 +27,9 @@ The Texas market for Software Engineers shows high activity with 709 relevant po
 - Searched "Full Stack Developer" in Texas: 200 of 635
 - Searched "Backend Engineer" in Texas: 200 of 282
 - After dedupe: 728 unique postings
-- Analysed 728 postings in 30 batches (0 failed)
-- Relevant postings: 709 of 728
-- Dropped as not relevant: 19, e.g. Full Stack Software Developer (part-time work from home) - AI Trainer at DataAnnotation (This is a role for an AI trainer rather than a traditional software engineering position.); Software Development Instructor at Year Up United (This is an instructor role rather than a software engineering role.); Software Development Instructor at Year Up United (This is an instructor role rather than a software engineering role.); Software Development Training Facilitator at Year Up United (This is a training facilitator role rather than a software engineering role.); Software Development Training Facilitator at Year Up United (This is an educational role focused on teaching rather than professional software engineering.)
-- Salaries exclude Adzuna's predicted values and are treated as annual amounts.
+- Screened 728 new postings in 30 batches (0 failed)
+- Relevant postings so far: 670 of 728
+- Relevant postings: 670 of 728
+- Dropped as not relevant: 58, e.g. Mobile Software Engineer (part time work from home) - AI Trainer at DataAnnotation (This is a gig-work role for AI training rather than a standard software engineering position.); Software Engineer (part-time work from home) - AI Trainer at DataAnnotation (This is a gig-work role for AI training rather than a standard software engineering position.); Full Stack Software Engineer (part-time work from home) - AI Trainer at DataAnnotation (This is a gig-work role for AI training rather than a standard software engineering position.); Mobile Software Engineer (part time work from home) - AI Trainer at DataAnnotation (This is a gig-work role for AI training rather than a standard software engineering position.); Software Engineer (part-time work from home) - AI Trainer at DataAnnotation (This is a gig-work role for AI training rather than a standard software engineering position.)
+- Salaries exclude Adzuna's predicted values and are assumed to be yearly amounts, which is how Adzuna normally reports them. Figures below $300 look hourly and are converted to yearly at 2,080 hours per year (0 posting(s) converted). Monthly pay cannot be detected reliably, so it is not converted.
 - Postings are a capped sample (up to 200 per title searched), not the full market, so volume figures understate the real number of openings.
