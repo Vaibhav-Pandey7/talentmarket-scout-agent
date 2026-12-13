@@ -217,6 +217,7 @@ export async function runAnalysis(postings, role, country) {
     totalFetched: postings.length,
     relevantPostings: relevant.length,
     batches: batches.length,
+    postingsWithSkills: withSkills,
     failedBatches,
     recency: recencyStats(relevant),
     topEmployers: topEmployers(relevant),

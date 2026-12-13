@@ -4,6 +4,7 @@ import { z } from "zod";
 import { model } from "./llm.js";
 import { searchJobsTool, searchJobsRaw , searchJobsPaged} from "./tools/adzuna.js";
 import { runAnalysis } from "./analysis.js";
+import { buildBrief } from "./brief.js";
 
 const intake = async (s) => ({
   runNotes: [`Request: ${s.request.role} in ${s.request.location}`],
@@ -181,9 +182,11 @@ const analyze = async (s) => {
 };
 
 // STUB, replaced when we write the real brief
-const writeBrief = async (s) => ({
-  brief: { summary: "Stub brief", analysis: s.analysis },
-});
+// const writeBrief = async (s) => ({
+//   brief: { summary: "Stub brief", analysis: s.analysis },
+// });
+
+const writeBrief = async (s) => ({ brief: await buildBrief(s) });
 
 // the two routing decisions
 const routeAfterClarity = (s) => (s.needsClarification ? "clarify" : "plan");
