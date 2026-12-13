@@ -11,7 +11,6 @@ The brief helps hiring teams understand:
 - **Skills:** Which technical skills appear most frequently?
 - **Hiring outlook:** Does the available evidence suggest a favourable, competitive, or difficult hiring market?
 
-Built as part of the **Joveo AI Enablement Intern technical assessment**.
 
 ---
 
